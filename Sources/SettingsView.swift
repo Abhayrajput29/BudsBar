@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Notification.Name {
+    static let budsBarShowSettingsTab = Notification.Name("BudsBar.showSettingsTab")
+}
+
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @AppStorage("developerMode") private var developerMode = false
@@ -30,6 +34,9 @@ struct SettingsView: View {
         .frame(width: 560)
         .frame(minHeight: 480)
         .onChange(of: developerMode) { _, on in if !on && ui.tab == "developer" { ui.tab = "general" } }
+        .onReceive(NotificationCenter.default.publisher(for: .budsBarShowSettingsTab)) { note in
+            if let tab = note.object as? String { ui.tab = tab }
+        }
         .onAppear {
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.async {

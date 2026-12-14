@@ -2,8 +2,11 @@ import SwiftUI
 
 struct MenuView: View {
     @ObservedObject var buds: BudsController
+    @ObservedObject private var model = AppModel.shared
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("moreExpanded") private var moreExpanded = false
+    /// The expanded controls are deliberately transient. A fresh popover always starts with the
+    /// concise, AirPods-style overview instead of restoring an old editing session.
+    @StateObject private var popover = PopoverState()
 
     var body: some View {
         // Spacing 0: glass shapes only blend when they touch, so nothing nearby picks up the lens.
@@ -22,8 +25,8 @@ struct MenuView: View {
                     // folded panel leaves no extra space under the battery row.
                     VStack(spacing: 0) {
                         batteries
-                        Collapsible(expanded: moreExpanded && buds.hasMoreControls) {
-                            MoreControls(buds: buds).padding(.top, 10)
+                        Collapsible(expanded: popover.moreExpanded && buds.hasMoreControls) {
+                            MoreControls(buds: buds, onControlApplied: collapseMore).padding(.top, 10)
                         }
                     }
                 } else {
@@ -35,26 +38,27 @@ struct MenuView: View {
         .frame(width: 256)
         .animation(.spring(response: 0.42, dampingFraction: 0.74), value: buds.mode)
         .animation(.snappy(duration: 0.22), value: buds.link)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: moreExpanded)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: popover.moreExpanded)
+        .onDisappear { popover.moreExpanded = false }
     }
 
     /// The down arrow that reveals equalizer, low latency, find my earbuds and gestures.
     /// Round chevron beside the ••• button, the same size, that folds the More panel open and shut.
     private var moreToggle: some View {
         Button {
-            moreExpanded.toggle()
+            popover.moreExpanded.toggle()
         } label: {
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .bold))
-                .rotationEffect(.degrees(moreExpanded ? 180 : 0))
+                .rotationEffect(.degrees(popover.moreExpanded ? 180 : 0))
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 24)
                 .circleGlass(interactive: true)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(moreExpanded ? "Fewer controls" : "Equalizer, low latency, find earbuds and gestures")
-        .accessibilityLabel(moreExpanded ? "Show fewer controls" : "Show more controls")
+        .help(popover.moreExpanded ? "Fewer controls" : "Equalizer, low latency, find earbuds and gestures")
+        .accessibilityLabel(popover.moreExpanded ? "Show fewer controls" : "Show more controls")
     }
 
     // MARK: Header
@@ -82,7 +86,10 @@ struct MenuView: View {
     private var menu: some View {
         Menu {
             Button("Settings…") { openSettings() }.keyboardShortcut(",")
-            Button("Reconnect") { buds.reconnect() }
+            Button("Set Mode Shortcuts…") { openSettings(tab: "shortcuts") }
+            Divider()
+            Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
+            Button("Restart Bluetooth Connection") { buds.reconnect() }
             Divider()
             Button("Quit BudsBar") { NSApp.terminate(nil) }.keyboardShortcut("q")
         } label: {
@@ -177,9 +184,17 @@ struct MenuView: View {
         .roundedRectGlass(cornerRadius: 14)
     }
 
-    private func openSettings() {
+    private func openSettings(tab: String = "general") {
         openWindow(id: "settings")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .budsBarShowSettingsTab, object: tab)
+        }
         bringSettingsToFront()
+    }
+
+    private func collapseMore() {
+        guard popover.moreExpanded else { return }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) { popover.moreExpanded = false }
     }
 
     private func bringSettingsToFront() {
@@ -235,4 +250,8 @@ private struct Collapsible<Content: View>: View {
 
 private final class MeasuredHeight: ObservableObject {
     @Published var height: CGFloat = 0
+}
+
+private final class PopoverState: ObservableObject {
+    @Published var moreExpanded = false
 }

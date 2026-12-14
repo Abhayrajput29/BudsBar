@@ -4,6 +4,8 @@ import SwiftUI
 /// The expandable "More" part of the popover: equalizer, low latency, find my earbuds, gestures.
 struct MoreControls: View {
     @ObservedObject var buds: BudsController
+    /// Called after a real hardware action, returning the popover to its compact overview.
+    var onControlApplied: () -> Void = {}
     @AppStorage("gestureSide") private var gestureSide = Int(EarSide.left.rawValue)
 
     var body: some View {
@@ -24,7 +26,10 @@ struct MoreControls: View {
             Card(title: "Equalizer", symbol: "slider.vertical.3") {
                 if Self.namesFitAsButtons(choices.map(\.name)) {
                     LiquidSegmented(items: choices, selection: current, height: 22,
-                                    onSelect: { buds.setEQ($0.id) }, label: { preset, selected in
+                                    onSelect: { preset in
+                        buds.setEQ(preset.id)
+                        onControlApplied()
+                    }, label: { preset, selected in
                         Text(preset.name)
                             .font(.caption2.weight(selected ? .semibold : .medium))
                             .foregroundStyle(selected ? Color.primary : Color.secondary)
@@ -34,10 +39,16 @@ struct MoreControls: View {
                 } else {
                     // Long names ("Pure vocals") or 5+ presets: a row of buttons would cut them off.
                     PickerRow(title: "Preset", value: current?.name ?? "—",
-                              options: choices.map { ($0.name, nil) }) { index in buds.setEQ(choices[index].id) }
+                              options: choices.map { ($0.name, nil) }) { index in
+                        buds.setEQ(choices[index].id)
+                        onControlApplied()
+                    }
                 }
                 if let custom = buds.activeCustomEQ {
-                    EQBands(eq: custom) { buds.setCustomEQ(gains: $0) }
+                    EQBands(eq: custom) {
+                        buds.setCustomEQ(gains: $0)
+                        onControlApplied()
+                    }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -64,7 +75,10 @@ struct MoreControls: View {
     private var lowLatencyCard: some View {
         Card {
             Row(title: "Low latency", subtitle: "For games and video", symbol: "gamecontroller") {
-                Toggle("Low latency", isOn: Binding(get: { buds.gameMode ?? false }, set: { buds.setGameMode($0) }))
+                Toggle("Low latency", isOn: Binding(get: { buds.gameMode ?? false }, set: {
+                    buds.setGameMode($0)
+                    onControlApplied()
+                }))
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .labelsHidden()
@@ -83,7 +97,10 @@ struct MoreControls: View {
             Row(title: "Find earbuds",
                 subtitle: buds.findingBuds ? "Playing a sound…" : "Loud — take them out of your ears first",
                 symbol: "dot.radiowaves.left.and.right") {
-                Button(buds.findingBuds ? "Stop" : "Play") { buds.findBuds(!buds.findingBuds) }
+                Button(buds.findingBuds ? "Stop" : "Play") {
+                    buds.findBuds(!buds.findingBuds)
+                    onControlApplied()
+                }
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .tint(buds.findingBuds ? .red : nil)
@@ -109,7 +126,8 @@ struct MoreControls: View {
                     let current = buds.gestures[side]?[gesture]
                     PickerRow(title: gesture.title, value: current?.title ?? "—",
                               options: buds.gestureActions(current: current).map { ($0.title, $0.symbol) }) { index in
-                        buds.setGesture(buds.gestureActions(current: current)[index], for: gesture, side: side)
+                                buds.setGesture(buds.gestureActions(current: current)[index], for: gesture, side: side)
+                                onControlApplied()
                     }
                 }
             }
