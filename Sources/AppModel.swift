@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
 
     @AppStorage("showHUD") var showHUD = true
     @AppStorage("developerMode") var developerMode = false
+    /// BudsBar is intended to behave like a background companion. Users may opt out in Settings.
+    @AppStorage("launchAtLoginEnabled") private var launchAtLoginEnabled = true
 
     private init() {
         buds.log = { [packets] direction, text in packets.append(direction, text) }
@@ -30,6 +32,9 @@ final class AppModel: ObservableObject {
     }
 
     func start() {
+        if launchAtLoginEnabled && SMAppService.mainApp.status != .enabled {
+            setLaunchAtLogin(true)
+        }
         buds.start()
     }
 
@@ -69,14 +74,19 @@ final class AppModel: ObservableObject {
     // MARK: Launch at login
 
     var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            objectWillChange.send()
-            do {
-                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            } catch {
-                packets.append(.info, "launch at login: \(error.localizedDescription)")
-            }
+        get { launchAtLoginEnabled }
+        set { setLaunchAtLogin(newValue) }
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        objectWillChange.send()
+        launchAtLoginEnabled = enabled
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            // Keep the preference visible to the user: macOS may refuse registration while this
+            // development build is outside Applications, or when Login Items are restricted.
+            packets.append(.info, "launch at login: \(error.localizedDescription)")
         }
     }
 }

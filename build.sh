@@ -4,19 +4,23 @@ set -euo pipefail
 cd "${0:A:h}"
 
 APP=build/BudsBar.app
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p build
+# Never remove the last known-good workspace bundle until compilation, packaging, and signing
+# have all succeeded. This script deliberately never writes to /Applications.
+STAGE_ROOT=$(mktemp -d "$PWD/build/.BudsBar.stage.XXXXXX")
+STAGE_APP="$STAGE_ROOT/BudsBar.app"
+trap 'rm -rf "$STAGE_ROOT"' EXIT
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
 
 # Universal binary: Apple silicon and Intel.
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 \
         -target "$arch-apple-macos14.0" \
         -framework IOBluetooth -framework SwiftUI -framework Carbon -framework ServiceManagement \
-        Sources/*.swift -o "build/BudsBar-$arch" 2>&1 | grep -v "^$" || true
-    [[ -x "build/BudsBar-$arch" ]] || { echo "build failed ($arch)"; exit 1; }
+        Sources/*.swift -o "$STAGE_ROOT/BudsBar-$arch"
+    [[ -x "$STAGE_ROOT/BudsBar-$arch" ]] || { echo "build failed ($arch)"; exit 1; }
 done
-lipo -create build/BudsBar-arm64 build/BudsBar-x86_64 -output "$APP/Contents/MacOS/BudsBar"
-rm build/BudsBar-arm64 build/BudsBar-x86_64
+lipo -create "$STAGE_ROOT/BudsBar-arm64" "$STAGE_ROOT/BudsBar-x86_64" -output "$STAGE_APP/Contents/MacOS/BudsBar"
 
 # App icon, drawn once by tools/MakeIcon.swift.
 if [[ ! -f build/AppIcon.icns ]]; then
@@ -24,9 +28,9 @@ if [[ ! -f build/AppIcon.icns ]]; then
     swift tools/MakeIcon.swift build/AppIcon.iconset
     iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
-cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp build/AppIcon.icns "$STAGE_APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$STAGE_APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -47,5 +51,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+codesign --force --sign - "$STAGE_APP"
+BACKUP="$STAGE_ROOT/previous.app"
+if [[ -e "$APP" ]]; then mv "$APP" "$BACKUP"; fi
+if ! mv "$STAGE_APP" "$APP"; then
+    [[ -e "$BACKUP" ]] && mv "$BACKUP" "$APP"
+    exit 1
+fi
+rm -rf "$BACKUP"
 echo "Built $APP"
