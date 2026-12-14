@@ -47,6 +47,8 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     @Published private(set) var wear: [Int: Wear] = [:]  // 1 left, 2 right
     @Published private(set) var channelID: BluetoothRFCOMMChannelID?
     @Published private(set) var address: String?
+    /// Identity/capability result selected through the protocol-adapter boundary.
+    @Published private(set) var profile = EarbudProfile.unknown
 
     /// Capability bits from the buds' reply to hello (0x8100); nil until (or unless) they send one.
     @Published private(set) var capabilities: Set<Int>?
@@ -452,6 +454,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         device = buds
         deviceName = buds.name ?? deviceName
         address = buds.addressString?.uppercased().replacingOccurrences(of: "-", with: ":")
+        updateProfile()
         UserDefaults.standard.set(buds.addressString, forKey: "lastBudsAddress")
         link = .connecting
 
@@ -733,6 +736,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
                 let pid = String(format: "%02X%02X%02X", p[3], p[2], p[1])
                 productID = pid
                 if !model.name.isEmpty, device?.name == nil || deviceName == "Earbuds" || deviceName == "OnePlus Buds" { deviceName = model.name }
+                updateProfile()
                 applyQueuedMode()
             }
         case Command.hello | 0x8000:
@@ -866,6 +870,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
             for bit in 0..<8 where byte & (1 << bit) != 0 { bits.insert(byteIndex * 8 + bit) }
         }
         capabilities = bits
+        updateProfile()
     }
 
     /// Forget everything learned about the previous buds when different ones connect.
@@ -884,6 +889,13 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         customEQs = []
         gestures = [:]
         hosts = []
+        profile = .unknown
+    }
+
+    private func updateProfile() {
+        profile = EarbudAdapterRegistry.profile(name: deviceName, productID: productID, model: model,
+                                                hasHeyMelodyService: device.map(Self.hasControlService) ?? false,
+                                                capabilityBits: capabilities)
     }
 
     private func applyQueuedMode() {

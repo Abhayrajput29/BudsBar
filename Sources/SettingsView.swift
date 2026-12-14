@@ -157,6 +157,8 @@ private struct DeveloperSettings: View {
                 LabeledContent("Address", value: buds.address ?? "—")
                 LabeledContent("RFCOMM channel", value: buds.channelID.map(String.init) ?? "—")
                 LabeledContent("Product ID", value: buds.productID ?? "—")
+                LabeledContent("Protocol", value: buds.profile.transport.rawValue)
+                LabeledContent("Adapter", value: buds.profile.adapter.rawValue)
                 LabeledContent("Active noise bit", value: buds.noiseBit.map { "bit \($0)" } ?? "—")
             }
 
