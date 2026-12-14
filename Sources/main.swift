@@ -6,6 +6,14 @@ struct BudsControlApp: App {
     @ObservedObject private var buds = AppModel.shared.buds
 
     init() {
+        // Login-item activation and a manual launch can race. Both app bundles intentionally use
+        // the same identifier, so the later process exits before it can create a second status item.
+        if let identifier = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            return
+        }
         AppModel.shared.start()
     }
 
