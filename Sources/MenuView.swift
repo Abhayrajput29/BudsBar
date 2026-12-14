@@ -13,6 +13,9 @@ struct MenuView: View {
         GlassEffectContainer(spacing: 0) {
             VStack(spacing: 10) {
                 header
+                if popover.showQuickActions {
+                    quickActions.transition(.opacity.combined(with: .move(edge: .top)))
+                }
                 if buds.link == .connected {
                     // Only what this model has: no noise control at all on buds without ANC.
                     if buds.supports(.noiseControl) {
@@ -83,25 +86,42 @@ struct MenuView: View {
         }
     }
 
+    /// A direct panel instead of a nested `Menu`: nested AppKit menus in a MenuBarExtra window
+    /// can fail to receive the initial click, while this is an ordinary, generously sized button.
     private var menu: some View {
-        Menu {
-            Button("Settings…") { openSettings() }.keyboardShortcut(",")
-            Button("Set Mode Shortcuts…") { openSettings(tab: "shortcuts") }
-            Divider()
-            Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
-            Button("Restart Bluetooth Connection") { buds.reconnect() }
-            Divider()
-            Button("Quit BudsBar") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { popover.showQuickActions.toggle() }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 24, height: 24)
                 .circleGlass(interactive: true)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .fixedSize()
+        .contentShape(Circle())
+        .accessibilityLabel("Quick actions")
+        .help("Quick actions")
+    }
+
+    private var quickActions: some View {
+        VStack(spacing: 4) {
+            QuickActionButton(title: "Settings…", symbol: "gearshape") { openSettings() }
+            QuickActionButton(title: "Set Mode Shortcuts…", symbol: "keyboard") { openSettings(tab: "shortcuts") }
+            Toggle(isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 })) {
+                Label("Launch at Login", systemImage: "power")
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            QuickActionButton(title: "Restart Bluetooth Connection", symbol: "arrow.clockwise") {
+                buds.reconnect()
+                popover.showQuickActions = false
+            }
+            QuickActionButton(title: "Quit BudsBar", symbol: "xmark.circle") { NSApp.terminate(nil) }
+        }
+        .padding(6)
+        .roundedRectGlass(cornerRadius: 14)
     }
 
     private var subtitle: String {
@@ -185,6 +205,7 @@ struct MenuView: View {
     }
 
     private func openSettings(tab: String = "general") {
+        popover.showQuickActions = false
         openWindow(id: "settings")
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .budsBarShowSettingsTab, object: tab)
@@ -260,4 +281,23 @@ private final class MeasuredHeight: ObservableObject {
 
 private final class PopoverState: ObservableObject {
     @Published var moreExpanded = false
+    @Published var showQuickActions = false
+}
+
+private struct QuickActionButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.caption)
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .background(Color.primary.opacity(0.001), in: RoundedRectangle(cornerRadius: 7))
+    }
 }
