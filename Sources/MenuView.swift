@@ -155,11 +155,11 @@ struct MenuView: View {
 
     private var batteries: some View {
         HStack(spacing: 0) {
-            BatteryLabel(symbol: "airpod.left", battery: buds.left)
+            BatteryLabel(label: "L", symbol: "airpod.left", battery: buds.left)
             Spacer(minLength: 0)
-            BatteryLabel(symbol: "airpod.right", battery: buds.right)
+            BatteryLabel(label: "R", symbol: "airpod.right", battery: buds.right)
             Spacer(minLength: 0)
-            BatteryLabel(symbol: "airpods.chargingcase", battery: buds.caseBattery)
+            BatteryLabel(label: "Case", symbol: "airpods.chargingcase", battery: buds.caseBattery)
         }
         .padding(.horizontal, 6)
     }
@@ -213,11 +213,15 @@ struct MenuView: View {
 }
 
 private struct BatteryLabel: View {
+    let label: String
     let symbol: String
     let battery: BudsController.Battery?
 
     var body: some View {
         HStack(spacing: 3) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
             Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(.secondary)
             if battery?.charging == true {
                 Image(systemName: "bolt.fill").font(.system(size: 8)).foregroundStyle(.green)
@@ -226,6 +230,8 @@ private struct BatteryLabel: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(battery.map { $0.level <= 20 && !$0.charging } == true ? .red : .primary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) battery \(battery.map { "\($0.level) percent" } ?? "unavailable")")
     }
 }
 
