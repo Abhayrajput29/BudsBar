@@ -9,14 +9,18 @@ struct MenuView: View {
     @StateObject private var popover = PopoverState()
 
     var body: some View {
-        // Spacing 0: glass shapes only blend when they touch, so nothing nearby picks up the lens.
-        GlassEffectContainer(spacing: 0) {
-            VStack(spacing: 10) {
-                header
-                if popover.showQuickActions {
-                    quickActions.transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                if buds.link == .connected {
+        // Do not put the whole interactive popover in GlassEffectContainer. On newer macOS
+        // releases it can retain a glass hit-test region after its contents resize, which made
+        // the overflow control intermittently unclickable. Individual controls still use glass.
+        VStack(spacing: 10) {
+            header
+                .zIndex(2) // always remains above the expanding quick-actions card
+            if popover.showQuickActions {
+                quickActions
+                    .zIndex(1)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if buds.link == .connected {
                     // Only what this model has: no noise control at all on buds without ANC.
                     if buds.supports(.noiseControl) {
                         modes
@@ -32,9 +36,8 @@ struct MenuView: View {
                             MoreControls(buds: buds, onControlApplied: collapseMore).padding(.top, 10)
                         }
                     }
-                } else {
-                    disconnected
-                }
+            } else {
+                disconnected
             }
         }
         .padding(12)
@@ -98,6 +101,7 @@ struct MenuView: View {
                 .circleGlass(interactive: true)
         }
         .buttonStyle(.plain)
+        .frame(width: 32, height: 32)
         .contentShape(Circle())
         .accessibilityLabel("Quick actions")
         .help("Quick actions")
@@ -118,6 +122,8 @@ struct MenuView: View {
                 buds.reconnect()
                 popover.showQuickActions = false
             }
+            Divider().padding(.horizontal, 4)
+            QuickActionButton(title: "Done", symbol: "checkmark") { popover.showQuickActions = false }
             QuickActionButton(title: "Quit BudsBar", symbol: "xmark.circle") { NSApp.terminate(nil) }
         }
         .padding(6)
