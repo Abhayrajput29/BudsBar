@@ -2,11 +2,13 @@
 
 <h1 align="center">BudsBar</h1>
 
-<p align="center">A native macOS menu-bar app for OnePlus, OPPO, and realme earbuds — noise control, battery, automatic in-case detection, EQ, gestures, and global shortcuts.</p>
+<p align="center">A native menu-bar / system-tray app for OnePlus, OPPO, and realme earbuds on macOS and Windows — noise control, battery, automatic in-case detection, EQ, gestures, and shortcuts.</p>
 
 ---
 
 ## Install & Run
+
+### macOS
 
 Requires macOS 14+ and Apple Command Line Tools (`xcode-select --install`).
 
@@ -15,6 +17,16 @@ git clone https://github.com/Abhayrajput29/BudsBar.git && cd BudsBar && ./build.
 ```
 
 Allow Bluetooth access when prompted, and enable **Launch at login** in **Settings** if desired.
+
+### Windows (System Tray + Terminal CLI)
+
+Requires Windows 10/11 (PowerShell) and earbuds paired in Windows Bluetooth Settings.
+
+```powershell
+git clone https://github.com/Abhayrajput29/BudsBar.git; cd BudsBar\windows\BudsBar; if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { winget install Microsoft.DotNet.SDK.8 --accept-package-agreements --accept-source-agreements }; dotnet publish -c Release -r win-x64 --self-contained false -o "$env:LOCALAPPDATA\BudsBar"; Start-Process "$env:LOCALAPPDATA\BudsBar\BudsBar.exe"
+```
+
+Terminal CLI example: `& "$env:LOCALAPPDATA\BudsBar\BudsBar.exe" --cli status` (or `anc`, `transparency`, `off`, `smart`, `max`, `moderate`, `mild`).
 
 ## Features
 
