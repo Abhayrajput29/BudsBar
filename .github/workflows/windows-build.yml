@@ -1,0 +1,20 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build BudsBar (Windows)
+        run: dotnet build windows/BudsBar/BudsBar.csproj -c Release -r win-x64 --self-contained false
