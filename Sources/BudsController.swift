@@ -37,6 +37,8 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     @Published private(set) var left: Battery?
     @Published private(set) var right: Battery?
     @Published private(set) var caseBattery: Battery?
+    @Published private(set) var cachedLeftBattery: Battery?
+    @Published private(set) var cachedRightBattery: Battery?
     /// Low-latency ("game") mode.
     @Published private(set) var gameMode: Bool?
     @Published private(set) var eqID: UInt8?
@@ -45,6 +47,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     @Published private(set) var findingBuds = false
     @Published private(set) var hosts: [Host] = []
     @Published private(set) var wear: [Int: Wear] = [:]  // 1 left, 2 right
+    @Published private(set) var presence: EarbudPresenceSnapshot = .disconnected
     @Published private(set) var channelID: BluetoothRFCOMMChannelID?
     @Published private(set) var address: String?
     /// Identity/capability result selected through the protocol-adapter boundary.
@@ -65,6 +68,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     /// Whether to show a setting: nothing may rule it out (catalog, capability bit), and the buds must
     /// have answered for it, so a control never appears for something the model can't do.
     func supports(_ feature: DeviceFeature) -> Bool {
+        if presence.overall == .bothInCase { return false }
         if let features = model.features, !features.contains(feature) { return false }
         if let capabilities, !capabilities.contains(feature.capabilityBit) { return false }
         switch feature {
@@ -98,8 +102,14 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         return actions
     }
     var activeCustomEQ: CustomEQ? { customEQs.first { $0.id == eqID } }
-    /// Lowest earbud level, for the menu bar ring.
-    var budsBattery: Int? { [left?.level, right?.level].compactMap { $0 }.min() }
+    /// Lowest active earbud level, for the menu bar ring.
+    var budsBattery: Int? {
+        guard presence.overall != .bothInCase else { return nil }
+        var levels: [Int] = []
+        if presence.left != .inCase, let l = left?.level { levels.append(l) }
+        if presence.right != .inCase, let r = right?.level { levels.append(r) }
+        return levels.min()
+    }
 
     /// Receives a line for every packet sent/received and every connection event.
     var log: ((LogDirection, String) -> Void)?
@@ -150,6 +160,10 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     private var channelOpenNotification: IOBluetoothUserNotification?
     /// RFCOMM channel IDs that carry the control protocol on the current buds.
     private var controlChannelIDs: Set<BluetoothRFCOMMChannelID> = []
+    private var disconnectedWhileInCase = false
+    private lazy var presenceMachine = EarbudPresenceStateMachine { [weak self] snapshot in
+        self?.handlePresenceChange(snapshot)
+    }
 
     /// Whether to reconnect the buds to this Mac when they're around but connected elsewhere only.
     var autoConnect: () -> Bool = { UserDefaults.standard.object(forKey: "autoConnect") as? Bool ?? true }
@@ -220,6 +234,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     /// Asked for (or the link just broke), so it also skips any wait from earlier failures.
     func reconnect() {
         failedOpens = 0
+        disconnectedWhileInCase = false
         restart()
     }
 
@@ -233,6 +248,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     func refresh() {
         guard link == .connected else { return }
+        guard presence.overall != .bothInCase else { return }
         // Pick up a rename made in System Settings › Bluetooth while connected.
         if let name = device?.name, name != deviceName { deviceName = name }
         send(Command.battery)
@@ -248,6 +264,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
             if link == .searching { reconnect() }
             return
         }
+        guard presence.overall != .bothInCase else { return }
         // Plain "ANC" uses the last level picked, so the level row always shows a selection;
         // models without levels use their plain ANC mode.
         var level = level
@@ -295,6 +312,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     /// Developer: low-latency "game mode" switch (misc config 0x06).
     func setGameMode(_ on: Bool) {
+        guard presence.overall != .bothInCase else { return }
         gameMode = on
         remember { $0.lowLatency = on }
         send(Command.setSwitch, [Feature.lowLatency, on ? 1 : 0])
@@ -319,6 +337,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     }
 
     func setEQ(_ id: UInt8) {
+        guard presence.overall != .bothInCase else { return }
         eqID = id
         expectEQ(id)
         send(Command.setEQ, [id])
@@ -328,6 +347,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     /// Rewrites the active custom EQ's band gains (HeyMelody setEqInfo, action 2 = apply existing).
     /// Payload: 02 <min> <max> <id> <name len> <name> <band count> (<Hz lo> <Hz hi> <gain>)*
     func setCustomEQ(gains: [Int]) {
+        guard presence.overall != .bothInCase else { return }
         guard var eq = activeCustomEQ ?? customEQs.first,
               let index = customEQs.firstIndex(where: { $0.id == eq.id }) else { return }
         for i in eq.bands.indices where i < gains.count {
@@ -350,6 +370,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     /// Plays the buds' locator sound. It's loud; it stops by itself after 30 s.
     func findBuds(_ start: Bool) {
+        if start, presence.overall == .bothInCase { return }
         findingBuds = start
         send(Command.findBuds, [start ? 1 : 0])
         findTimer?.invalidate()
@@ -360,6 +381,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
 
     /// Payload: 01 <side> <context 01 = music> <gesture> <action>
     func setGesture(_ action: GestureAction, for gesture: Gesture, side: EarSide) {
+        guard presence.overall != .bothInCase else { return }
         gestures[side, default: [:]][gesture] = action
         send(Command.setGesture, [0x01, side.rawValue, 0x01, gesture.rawValue, action.rawValue])
         expectReply()
@@ -398,11 +420,13 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     }
 
     /// Out of the case, the buds often reconnect only to the phone. Ask them to
-    /// connect to this Mac too. At most one attempt every 15 s; each one gives up after ~5 s.
+    /// connect to this Mac too. At most one attempt every 15 s (or 60 s if they disconnected from
+    /// inside the case); each one gives up after ~5 s.
     private func pageBuds() {
         // A request that never reported back (the buds vanished mid-page) doesn't block new ones.
         if pageInFlight, Date().timeIntervalSince(lastPage) > 30 { pageInFlight = false }
-        guard autoConnect(), !pageInFlight, Date().timeIntervalSince(lastPage) > 15 else { return }
+        let minInterval: TimeInterval = disconnectedWhileInCase ? 60 : 15
+        guard autoConnect(), !pageInFlight, Date().timeIntervalSince(lastPage) > minInterval else { return }
         guard let target = pairedBuds() else { return }
         pageInFlight = true
         lastPage = Date()
@@ -534,6 +558,9 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         staleNoiseQueries = []
         pendingEQID = nil
         eqWatchdog?.cancel()
+        if presence.overall == .bothInCase { disconnectedWhileInCase = true }
+        presenceMachine.setConnected(false)
+        left = nil; right = nil; caseBattery = nil
         if link != .searching { link = .searching }
     }
 
@@ -589,6 +616,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         }
         guard Self.looksLikeBuds(device), channel == nil else { return }
         log?(.info, "\(device.name ?? "buds") connected to Mac")
+        disconnectedWhileInCase = false
         retryCount = 0
         failedOpens = 0
         nextOpen = .distantPast
@@ -639,6 +667,8 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         log?(.info, "connected on channel \(rfcommChannel.getID())")
         channelID = rfcommChannel.getID()
         link = .connected
+        disconnectedWhileInCase = false
+        presenceMachine.setConnected(true)
         retryCount = 0
         failedOpens = 0
         nextOpen = .distantPast
@@ -846,20 +876,34 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
     }
 
     /// Payload: <status> <count> (<id> <level | 0x80 if charging>)*  — id 1 left, 2 right, 3 case.
+    /// Omitted IDs (for example when an earbud is inside a closed case) are cleared from live state
+    /// while preserving their last-known cached reading.
     private func parseBattery(_ p: [UInt8]) {
         guard p.count >= 2 else { return }
         let count = Int(p[1])
         var i = 2
+        var seenIDs: Set<UInt8> = []
         for _ in 0..<count where i + 1 < p.count {
+            let id = p[i]
             let battery = Battery(level: Int(p[i + 1] & 0x7F), charging: p[i + 1] & 0x80 != 0)
-            switch p[i] {
-            case 1: left = battery
-            case 2: right = battery
-            case 3: caseBattery = (battery.level > 0 || battery.charging) ? battery : nil
-            default: break
+            seenIDs.insert(id)
+            switch id {
+            case 1:
+                left = battery
+                cachedLeftBattery = battery
+            case 2:
+                right = battery
+                cachedRightBattery = battery
+            case 3:
+                caseBattery = (battery.level > 0 || battery.charging) ? battery : nil
+            default:
+                break
             }
             i += 2
         }
+        if !seenIDs.contains(1) { left = nil }
+        if !seenIDs.contains(2) { right = nil }
+        if !seenIDs.contains(3) { caseBattery = nil }
     }
 
     /// Payload: <status> <bitmap, LSB first>. Each bit says a group of commands is supported.
@@ -881,6 +925,7 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         level = nil
         noiseBit = nil
         left = nil; right = nil; caseBattery = nil
+        cachedLeftBattery = nil; cachedRightBattery = nil
         gameMode = nil
         eqID = nil
         pendingEQID = nil
@@ -889,6 +934,8 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         customEQs = []
         gestures = [:]
         hosts = []
+        wear = [:]
+        presenceMachine.reset()
         profile = .unknown
     }
 
@@ -1011,16 +1058,46 @@ final class BudsController: NSObject, ObservableObject, IOBluetoothRFCOMMChannel
         gestures = result
     }
 
-    /// Payload: <status> <count> (<side> <0 in case | 1 out of ear | 3 in ear>)*
+    /// Payload: <status> <count> (<side> <raw wear/case byte>)*
     private func parseWear(_ p: [UInt8]) {
-        guard p.count >= 2 else { return }
+        guard let reading = HeyMelodyPresenceDecoder.decodeWearPayload(p) else { return }
         var result = wear
-        var i = 2
-        for _ in 0..<Int(p[1]) where i + 1 < p.count {
-            result[Int(p[i])] = Wear(rawValue: Int(p[i + 1]))
-            i += 2
+        if let left = reading.left {
+            result[1] = Self.wearFromDetail(left.detail)
+        }
+        if let right = reading.right {
+            result[2] = Self.wearFromDetail(right.detail)
         }
         wear = result
+        presenceMachine.process(reading: reading)
+    }
+
+    private static func wearFromDetail(_ detail: EarbudWearDetail) -> Wear {
+        switch detail {
+        case .inEar: return .inEar
+        case .outOfEar: return .outOfEar
+        case .inCaseOpen, .inCaseClosed, .unknown: return .inCase
+        }
+    }
+
+    private func handlePresenceChange(_ newSnapshot: EarbudPresenceSnapshot) {
+        let previous = presence
+        presence = newSnapshot
+        if newSnapshot.overall != previous.overall {
+            log?(.info, "presence: \(newSnapshot.overall.rawValue) (L=\(newSnapshot.left.rawValue), R=\(newSnapshot.right.rawValue), Case=\(newSnapshot.chargingCase.rawValue))")
+        }
+        if newSnapshot.overall == .bothInCase {
+            if findingBuds { findBuds(false) }
+            watchdog?.cancel()
+            return
+        }
+        // When an earbud leaves the case while the RFCOMM link is already open, refresh state immediately.
+        let leftRestored = previous.left == .inCase && newSnapshot.left == .outOfCase
+        let rightRestored = previous.right == .inCase && newSnapshot.right == .outOfCase
+        if link == .connected && (previous.overall == .bothInCase || leftRestored || rightRestored) {
+            refresh()
+            send(Command.eqQuery)
+        }
     }
 
     /// Payload contains `01 01 <mask lo> [<mask hi>]` where the lowest set bit is the active mode.

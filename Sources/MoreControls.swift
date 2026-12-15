@@ -112,7 +112,11 @@ struct MoreControls: View {
 
     @ViewBuilder private var gestureSection: some View {
         if buds.supports(.gestures) {
-            let sides = EarSide.allCases.filter { buds.gestures[$0] != nil }
+            let reportedSides = EarSide.allCases.filter { buds.gestures[$0] != nil }
+            let activeSides = reportedSides.filter {
+                ($0 == .left ? buds.presence.left : buds.presence.right) != .inCase
+            }
+            let sides = activeSides.isEmpty ? reportedSides : activeSides
             let side = sides.first { $0.rawValue == UInt8(gestureSide) } ?? sides.first ?? .left
             Card(title: "Gestures", symbol: "hand.tap") {
                 LiquidSegmented(items: sides, selection: side, height: 22,

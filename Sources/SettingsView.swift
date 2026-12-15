@@ -166,6 +166,7 @@ private struct DeveloperSettings: View {
                 LabeledContent("Product ID", value: buds.productID ?? "—")
                 LabeledContent("Protocol", value: buds.profile.transport.rawValue)
                 LabeledContent("Adapter", value: buds.profile.adapter.rawValue)
+                LabeledContent("Presence", value: "\(buds.presence.overall.rawValue) (L: \(buds.presence.left.rawValue), R: \(buds.presence.right.rawValue), Case: \(buds.presence.chargingCase.rawValue))")
                 LabeledContent("Active noise bit", value: buds.noiseBit.map { "bit \($0)" } ?? "—")
             }
 

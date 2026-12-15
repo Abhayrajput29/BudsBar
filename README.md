@@ -12,8 +12,9 @@ on OnePlus, Oppo, Realme buds without the phone app.</p>
 - **One-click noise control:** Off, Transparency and Noise Cancellation, plus the ANC levels your model
   has (Smart, Max, Moderate, Mild, Adaptive), in a compact popover (Liquid Glass on macOS 26, plain
   materials on 14–15).
-- **Battery at a glance:** the menu bar icon is ringed by the earbuds' battery level; the popover shows
-  left, right and case.
+- **Battery & automatic case detection:** the menu bar icon tracks active earbuds' battery level; the
+  popover shows left, right, and case status, automatically detects when either or both earbuds are placed
+  inside the charging case, pauses controls when both are in-case, and restores them automatically on removal.
 - **More controls** behind the ⌄ button next to •••:
   - **Equalizer:** the built-in presets (Balanced, Vocal, Bass) and your custom EQ, with six band sliders
   - **Low latency** mode for games and video
@@ -59,15 +60,26 @@ If something on your model doesn't work, please [open an issue](../../issues) wi
    **System Settings › Privacy & Security**, scroll down and click **Open Anyway**.
 4. Allow Bluetooth access when asked.
 
-### Build from source
+### Build & Run (Single Copy-Paste)
 
 Needs Apple's Command Line Tools (`xcode-select --install`); full Xcode isn't required.
 
+**Build and install into `/Applications` (recommended, single instance):**
+
 ```bash
-git clone https://github.com/amarsakore/BudsControl.git
-cd BudsBar-Integrated
-./build.sh
-open build/BudsBar.app
+git clone https://github.com/Abhayrajput29/BudsBar.git && cd BudsBar && ./build.sh && pkill -x BudsBar 2>/dev/null || true && rm -rf /Applications/BudsBar.app && mv build/BudsBar.app /Applications/BudsBar.app && open /Applications/BudsBar.app
+```
+
+**Or build and run directly from the repo:**
+
+```bash
+git clone https://github.com/Abhayrajput29/BudsBar.git && cd BudsBar && ./build.sh && open build/BudsBar.app
+```
+
+**Run unit tests (earbud presence state machine & decoder):**
+
+```bash
+swiftc -swift-version 5 -parse-as-library Sources/EarbudPresence.swift tools/TestPresence.swift -o /tmp/TestPresence && /tmp/TestPresence && rm -f /tmp/TestPresence
 ```
 
 To start it at login, turn on **Launch at login** in BudsBar's settings.

@@ -6,16 +6,28 @@ final class HUD {
     static let shared = HUD()
 
     private var panel: NSPanel?
+    private var host: NSHostingView<HUDView>?
     private var hideWork: DispatchWorkItem?
 
     func show(mode: NoiseMode, level: ANCLevel?, deviceName: String) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
 
-        let host = NSHostingView(rootView: HUDView(mode: mode, level: level, deviceName: deviceName))
+        let view = HUDView(mode: mode, level: level, deviceName: deviceName)
+        let host: NSHostingView<HUDView>
+        if let existing = self.host {
+            existing.rootView = view
+            host = existing
+        } else {
+            let created = NSHostingView(rootView: view)
+            created.sizingOptions = []
+            self.host = created
+            panel.contentView = created
+            host = created
+        }
+
         let size = host.fittingSize
-        panel.contentView = host
-        if let screen = NSScreen.main {
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
             let frame = screen.visibleFrame
             panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.minY + 120,
                                   width: size.width, height: size.height), display: true)

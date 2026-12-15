@@ -21,6 +21,10 @@ struct MenuView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if buds.link == .connected {
+                if buds.presence.overall == .bothInCase {
+                    inCaseBanner
+                    batteries
+                } else {
                     // Only what this model has: no noise control at all on buds without ANC.
                     if buds.supports(.noiseControl) {
                         modes
@@ -36,6 +40,7 @@ struct MenuView: View {
                             MoreControls(buds: buds, onControlApplied: collapseMore).padding(.top, 10)
                         }
                     }
+                }
             } else {
                 disconnected
             }
@@ -44,7 +49,11 @@ struct MenuView: View {
         .frame(width: 256)
         .animation(.spring(response: 0.42, dampingFraction: 0.74), value: buds.mode)
         .animation(.snappy(duration: 0.22), value: buds.link)
+        .animation(.snappy(duration: 0.22), value: buds.presence.overall)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: popover.moreExpanded)
+        .onChange(of: buds.presence.overall) { _, overall in
+            if overall == .bothInCase { popover.moreExpanded = false }
+        }
         .onDisappear { popover.moreExpanded = false }
     }
 
@@ -72,7 +81,10 @@ struct MenuView: View {
     private var header: some View {
         HStack(spacing: 10) {
             BatteryRing(level: buds.link == .connected ? buds.budsBattery : nil,
-                        charging: buds.left?.charging == true || buds.right?.charging == true,
+                        charging: buds.presence.overall == .bothInCase
+                            ? (buds.left?.charging == true || buds.right?.charging == true)
+                            : ((buds.presence.left != .inCase && buds.left?.charging == true)
+                                || (buds.presence.right != .inCase && buds.right?.charging == true)),
                         size: 34)
             VStack(alignment: .leading, spacing: 0) {
                 Text(buds.deviceName).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -133,10 +145,15 @@ struct MenuView: View {
     private var subtitle: String {
         switch buds.link {
         case .connected:
+            if buds.presence.overall == .bothInCase {
+                return buds.caseBattery.map { "Case \($0.level)% · In case" } ?? "In case"
+            }
             // Short form ("ANC · Max"): the header shares its row with two buttons, and
             // "Noise Cancellation" doesn't fit there.
             var status = buds.mode?.shortTitle ?? "Connected"
             if buds.mode == .anc, let level = buds.level { status += " · \(level.title)" }
+            if buds.presence.overall == .leftOnly { status = "L only · \(status)" }
+            if buds.presence.overall == .rightOnly { status = "R only · \(status)" }
             return buds.budsBattery.map { "\($0)% · \(status)" } ?? status
         case .connecting: return "Connecting…"
         case .searching: return "Not connected"
@@ -181,13 +198,35 @@ struct MenuView: View {
 
     private var batteries: some View {
         HStack(spacing: 0) {
-            BatteryLabel(label: "L", symbol: "airpod.left", battery: buds.left)
+            BatteryLabel(label: "L", symbol: "airpod.left", battery: buds.left,
+                         cachedBattery: buds.cachedLeftBattery, presence: buds.presence.left)
             Spacer(minLength: 0)
-            BatteryLabel(label: "R", symbol: "airpod.right", battery: buds.right)
+            BatteryLabel(label: "R", symbol: "airpod.right", battery: buds.right,
+                         cachedBattery: buds.cachedRightBattery, presence: buds.presence.right)
             Spacer(minLength: 0)
-            BatteryLabel(label: "Case", symbol: "airpods.chargingcase", battery: buds.caseBattery)
+            BatteryLabel(label: "Case", symbol: "airpods.chargingcase", battery: buds.caseBattery,
+                         cachedBattery: nil, presence: .unknown)
         }
         .padding(.horizontal, 6)
+    }
+
+    private var inCaseBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "airpods.chargingcase")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Earbuds in charging case")
+                    .font(.caption.weight(.semibold))
+                Text("Controls paused until removed")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .roundedRectGlass(cornerRadius: 14)
     }
 
     // MARK: Disconnected
@@ -243,6 +282,8 @@ private struct BatteryLabel: View {
     let label: String
     let symbol: String
     let battery: BudsController.Battery?
+    var cachedBattery: BudsController.Battery? = nil
+    var presence: EarbudPresenceState = .unknown
 
     var body: some View {
         HStack(spacing: 3) {
@@ -253,12 +294,43 @@ private struct BatteryLabel: View {
             if battery?.charging == true {
                 Image(systemName: "bolt.fill").font(.system(size: 8)).foregroundStyle(.green)
             }
-            Text(battery.map { "\($0.level)%" } ?? "—")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(battery.map { $0.level <= 20 && !$0.charging } == true ? .red : .primary)
+            if presence == .inCase {
+                if let battery {
+                    Text("\(battery.level)%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("In case")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(battery.map { "\($0.level)%" } ?? "—")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(battery.map { $0.level <= 20 && !$0.charging } == true ? .red : .primary)
+            }
         }
+        .help(helpText)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) battery \(battery.map { "\($0.level) percent" } ?? "unavailable")")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var helpText: String {
+        if presence == .inCase {
+            if let battery { return "\(label) earbud in case (\(battery.level)%)" }
+            if let cachedBattery { return "\(label) earbud in case (last known: \(cachedBattery.level)%)" }
+            return "\(label) earbud in case"
+        }
+        return battery.map { "\(label): \($0.level)%" } ?? "\(label): unavailable"
+    }
+
+    private var accessibilityText: String {
+        if presence == .inCase {
+            if let battery { return "\(label) earbud in case, battery \(battery.level) percent" }
+            if let cachedBattery { return "\(label) earbud in case, last known battery \(cachedBattery.level) percent" }
+            return "\(label) earbud in case"
+        }
+        return "\(label) battery \(battery.map { "\($0.level) percent" } ?? "unavailable")"
     }
 }
 
